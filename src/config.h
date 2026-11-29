@@ -446,6 +446,22 @@ typedef struct {
     uint16_t al_state;          /* EC_STATE_* from SOEM                    */
     uint16_t al_status_code;
     uint32_t error_count;
+    /* What SOEM worked out at bus start-up, fixed after it (slave_status.h). has_bus_info is
+     * false until SOEM has the slave. */
+    bool     has_bus_info;
+    uint16_t parent;            /* ecx_config_init: position it hangs from; 0 = the master */
+    uint8_t  active_ports;      /* ecx_config_init: bitmask, bit n = port n has a link */
+    uint8_t  link_count;        /* ecx_config_init (SOEM's `topology`): active ports */
+    uint8_t  port_types;        /* port descriptor 0x0007 (SOEM's `ptype`): 2 bits per port */
+    uint32_t vendor_id;         /* EEPROM identity */
+    uint32_t product_code;
+    uint32_t revision;
+    /* ecx_configdc, only for slaves with distributed clocks (has_dc); 0 for the others */
+    bool     has_dc;
+    uint16_t dc_parent;         /* nearest ancestor with DC; 0 = the master */
+    uint8_t  dc_parent_port;    /* port of dc_parent it is reached through */
+    uint8_t  entry_port;        /* its own port the frame enters by */
+    int32_t  propagation_delay_ns;
 } ecat_slave_status_t;
 
 /*
