@@ -38,6 +38,7 @@
 #include <unistd.h>
 
 #include "bus.h"
+#include "slave_status.h"
 #include "config.h"
 #include "data.h"
 #include "iface_state.h"
@@ -90,46 +91,6 @@ static inline uint64_t elapsed_ns(const ec_timet *start, const ec_timet *end)
     uint64_t s = timespec_to_ns(start);
     uint64_t e = timespec_to_ns(end);
     return (e > s) ? (e - s) : 0;
-}
-
-/*
- * =============================================================================
- * EtherCAT AL State to String Helper
- * =============================================================================
- */
-
-/**
- * @brief Convert SOEM EC_STATE_* value to a human-readable string
- */
-static const char *al_state_to_string(uint16_t state)
-{
-    /* Mask off the error bit for comparison */
-    uint16_t base = state & 0x0F;
-    int has_error = (state & EC_STATE_ERROR) != 0;
-
-    const char *name;
-    switch (base) {
-    case EC_STATE_NONE:     name = "NONE";     break;
-    case EC_STATE_INIT:     name = "INIT";     break;
-    case EC_STATE_PRE_OP:   name = "PRE-OP";   break;
-    case EC_STATE_BOOT:     name = "BOOT";     break;
-    case EC_STATE_SAFE_OP:  name = "SAFE-OP";  break;
-    case EC_STATE_OPERATIONAL: name = "OP";     break;
-    default:                name = "UNKNOWN";  break;
-    }
-
-    /* Return static strings for common cases */
-    if (!has_error)
-        return name;
-
-    /* For error states, we just note it. Since we return static strings,
-     * use a small set of pre-defined error state strings. */
-    switch (base) {
-    case EC_STATE_INIT:    return "INIT+ERR";
-    case EC_STATE_PRE_OP:  return "PRE-OP+ERR";
-    case EC_STATE_SAFE_OP: return "SAFE-OP+ERR";
-    default:               return "UNKNOWN+ERR";
-    }
 }
 
 /* Called before the bus and monitor threads exist, so memset is safe. Min sentinels start at the
@@ -212,14 +173,8 @@ static void publish_slaves_snapshot(ecat_master_instance_t *inst)
         const ecat_slave_t *cfg = &inst->config.slaves[i];
         ecat_slave_status_t *ss = &local[i];
 
-        ss->position = cfg->position;
-        snprintf(ss->name, sizeof(ss->name), "%s", cfg->name);
-
-        const ec_slavet *soem = ecat_master_get_slave(inst, cfg->position);
-        if (soem) {
-            ss->al_state = soem->state;
-            ss->al_status_code = soem->ALstatuscode;
-        }
+        ecat_slave_status_fill(ss, cfg->position, cfg->name, inst->ecx_context.slavelist,
+                               inst->ecx_context.slavecount);
     }
 
     pthread_mutex_lock(&inst->slaves_mutex);
@@ -1655,24 +1610,20 @@ static void add_slaves_json(ecat_master_instance_t *inst, cJSON *master,
     memcpy(local, inst->slaves_snapshot, (size_t)n * sizeof(ecat_slave_status_t));
     pthread_mutex_unlock(&inst->slaves_mutex);
 
-    *out_count = n;
-
+    /* Out of memory: what could be built, never leaked; out_count is what was published */
     cJSON *slaves = cJSON_AddArrayToObject(master, "slaves");
-    for (int i = 0; i < n; i++) {
-        const ecat_slave_status_t *ss = &local[i];
-        cJSON *slave = cJSON_CreateObject();
-        cJSON_AddNumberToObject(slave, "position", ss->position);
-        cJSON_AddStringToObject(slave, "name", ss->name);
-        cJSON_AddStringToObject(slave, "state", al_state_to_string(ss->al_state));
-        if (diagnostics)
-            cJSON_AddNumberToObject(slave, "al_state_raw", ss->al_state);
-        cJSON_AddNumberToObject(slave, "al_status_code", ss->al_status_code);
-        cJSON_AddNumberToObject(slave, "error_count", ss->error_count);
-        cJSON_AddBoolToObject(slave, "has_error",
-                              (ss->al_state & EC_STATE_ERROR) != 0 ||
-                              ss->al_state != EC_STATE_OPERATIONAL);
-        cJSON_AddItemToArray(slaves, slave);
+    int published = 0;
+    for (int i = 0; slaves != NULL && i < n; i++) {
+        cJSON *slave = ecat_slave_status_json(&local[i], diagnostics);
+        if (slave == NULL)
+            continue;
+        if (!cJSON_AddItemToArray(slaves, slave)) {
+            cJSON_Delete(slave);
+            continue;
+        }
+        published++;
     }
+    *out_count = published;
 
     free(local);
 }
