@@ -152,16 +152,17 @@ Errors from both commands are `{"status": "error", "message": "..."}`.
 | `active_ports`, `link_count` | Bitmask of the ports with a link (bit *n* = port *n*), and how many there are (SOEM's `topology`). |
 | `port_types` | Physical type of each port, 2 bits per port, from the port descriptor register `0x0007` (SOEM's `ptype`). |
 | `vendor_id`, `product_code`, `revision` | Identity read from the slave's EEPROM, as found on the wire. |
-| `has_dc` | Whether the slave has distributed clocks. The four keys below are only present when it does. |
+| `has_dc` | Whether the slave has distributed clocks. The keys below are only present when it does. |
 | `entry_port` | Its own port the frame enters by. |
-| `dc_parent`, `dc_parent_port` | The nearest ancestor with distributed clocks (`0` is the master) and its port this slave is reached through. It is `parent` only when `parent` has distributed clocks: behind a slave without them, the port is one of the DC ancestor's. |
-| `propagation_delay_ns` | The propagation delay SOEM measured for this slave with the DC receive timestamps (the one it uses to set its DC offset). |
+| `dc_parent` | The nearest ancestor with distributed clocks; `0` is the master (the first DC slave, which holds the reference clock). It is `parent` only when `parent` has distributed clocks. |
+| `dc_parent_port` | The port of `dc_parent` this slave is reached through. Absent when `dc_parent` is `0`. |
+| `propagation_delay_ns` | The propagation delay from the first DC slave, measured with the DC receive timestamps; SOEM writes it to the system time delay register `0x0928`. Absent when `dc_parent` is `0`. |
 
 SOEM works these out when the bus starts, and they do not change while it runs:
-- `parent`, `active_ports` and `link_count` come from the DL status register `0x0110`, in `ecx_config_init`;
-- `entry_port`, `dc_parent_port` and `propagation_delay_ns` come from the DC receive timestamps, in `ecx_configdc`, and SOEM leaves them at 0 for slaves without distributed clocks.
+- `active_ports` and `link_count` come from the DL status register `0x0110`, in `ecx_config_init`, and `parent` is worked out there from the link counts of the slaves before it;
+- `entry_port`, `dc_parent_port` and `propagation_delay_ns` come from the DC receive timestamps, in `ecx_configdc`. SOEM computes them only for slaves with distributed clocks, and the last two only when `dc_parent` is a slave.
 
-So they are left out rather than published as a real port 0 or a delay of 0 ns: all of them while SOEM does not have the slave (before the bus has been scanned), and the DC ones for a slave without distributed clocks.
+What SOEM did not compute is left out, rather than published as a real port 0 or a delay of 0 ns: everything while SOEM does not have the slave (before the bus has been scanned), the DC keys for a slave without distributed clocks, and `dc_parent_port` and `propagation_delay_ns` when `dc_parent` is `0`.
 
 `exchange_skips` is no longer reported: the bus cycle no longer waits on the monitor, so it cannot be skipped.
 

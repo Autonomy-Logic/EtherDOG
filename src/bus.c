@@ -1610,14 +1610,20 @@ static void add_slaves_json(ecat_master_instance_t *inst, cJSON *master,
     memcpy(local, inst->slaves_snapshot, (size_t)n * sizeof(ecat_slave_status_t));
     pthread_mutex_unlock(&inst->slaves_mutex);
 
-    *out_count = n;
-
+    /* Out of memory: what could be built, never leaked; out_count is what was published */
     cJSON *slaves = cJSON_AddArrayToObject(master, "slaves");
-    for (int i = 0; i < n; i++) {
+    int published = 0;
+    for (int i = 0; slaves != NULL && i < n; i++) {
         cJSON *slave = ecat_slave_status_json(&local[i], diagnostics);
-        if (slave != NULL)
-            cJSON_AddItemToArray(slaves, slave);
+        if (slave == NULL)
+            continue;
+        if (!cJSON_AddItemToArray(slaves, slave)) {
+            cJSON_Delete(slave);
+            continue;
+        }
+        published++;
     }
+    *out_count = published;
 
     free(local);
 }

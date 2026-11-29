@@ -24,10 +24,11 @@
  *        list @p slaves (index 0 is the master, 1..@p slave_count the slaves found).
  *
  * Without SOEM's slave (no list, before the bus is scanned, or a position past the slaves
- * found) has_bus_info is false and the state 0. The DC fields are set only for a slave with
- * distributed clocks: SOEM's ecx_configdc works out its entry port, the port of its nearest
- * DC-capable ancestor and its propagation delay, and leaves them at 0 for the others.
- * error_count is left at 0. Every field is set.
+ * found) has_bus_info is false and the state 0. @p slaves has at least @p slave_count + 1
+ * entries (SOEM's slavelist and slavecount). The DC fields are set only for a slave with
+ * distributed clocks: SOEM's ecx_configdc works out its entry port and, when its nearest
+ * DC-capable ancestor is a slave, the port of that ancestor and its propagation delay;
+ * what it does not compute stays 0. error_count is left at 0. Every field is set.
  */
 void ecat_slave_status_fill(ecat_slave_status_t *ss, int position, const char *name,
                             const ec_slavet *slaves, int slave_count);
@@ -35,8 +36,9 @@ void ecat_slave_status_fill(ecat_slave_status_t *ss, int position, const char *n
 /**
  * @brief The JSON object of one slave. The fields of EtherDOG 1.0.0 (position, name, state,
  *        al_status_code, error_count, has_error and, with @p diagnostics, al_state_raw), then,
- *        only when has_bus_info, the topology and identity fields and has_dc, and only when
- *        has_dc, the DC fields. NULL if out of memory.
+ *        only when has_bus_info, the topology and identity fields and has_dc; only when has_dc,
+ *        entry_port and dc_parent; and only when dc_parent is a slave, dc_parent_port and
+ *        propagation_delay_ns. NULL if out of memory.
  */
 cJSON *ecat_slave_status_json(const ecat_slave_status_t *ss, bool diagnostics);
 

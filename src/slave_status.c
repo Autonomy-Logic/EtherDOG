@@ -128,8 +128,11 @@ cJSON *ecat_slave_status_json(const ecat_slave_status_t *ss, bool diagnostics)
           && cJSON_AddBoolToObject(slave, "has_dc", ss->has_dc) != NULL;
     if (ok && ss->has_bus_info && ss->has_dc)
         ok = add_number(slave, "entry_port", ss->entry_port)
-          && add_number(slave, "dc_parent", ss->dc_parent)
-          && add_number(slave, "dc_parent_port", ss->dc_parent_port)
+          && add_number(slave, "dc_parent", ss->dc_parent);
+    /* With the master as DC parent (the first DC slave, the reference clock) SOEM measures
+     * neither (ec_dc.c: `if (parent > 0)`) */
+    if (ok && ss->has_bus_info && ss->has_dc && ss->dc_parent > 0)
+        ok = add_number(slave, "dc_parent_port", ss->dc_parent_port)
           && add_number(slave, "propagation_delay_ns", ss->propagation_delay_ns);
 
     if (!ok) {

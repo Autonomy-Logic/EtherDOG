@@ -459,9 +459,9 @@ typedef struct {
     /* ecx_configdc, only for slaves with distributed clocks (has_dc); 0 for the others */
     bool     has_dc;
     uint16_t dc_parent;         /* nearest ancestor with DC; 0 = the master */
-    uint8_t  dc_parent_port;    /* port of dc_parent it is reached through */
+    uint8_t  dc_parent_port;    /* port of dc_parent it is reached through; 0 if dc_parent is 0 */
     uint8_t  entry_port;        /* its own port the frame enters by */
-    int32_t  propagation_delay_ns;
+    int32_t  propagation_delay_ns; /* from the first DC slave; 0 if dc_parent is 0 */
 } ecat_slave_status_t;
 
 /*

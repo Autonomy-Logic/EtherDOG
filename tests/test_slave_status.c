@@ -10,9 +10,10 @@
  * works out at start-up and the identity read from its EEPROM, so a client can draw the real
  * bus tree. SOEM fills two kinds of data:
  *  - for every slave (ecx_config_init): parent, active ports and their count, port types;
- *  - only for slaves with distributed clocks (ecx_configdc): the entry port, the port of the
- *    nearest DC-capable ancestor it hangs from, and the propagation delay. For the others they
- *    stay 0, so they are left out of the JSON rather than published as a real port 0.
+ *  - only for slaves with distributed clocks (ecx_configdc): the entry port and, when the
+ *    nearest DC-capable ancestor is a slave (not the master), the port of that ancestor it is
+ *    reached through and the propagation delay. What SOEM did not compute stays 0, so it is
+ *    left out of the JSON rather than published as a real port 0 or a delay of 0 ns.
  * The existing JSON fields keep their names and values.
  */
 
@@ -75,7 +76,7 @@ static void make_bus(void)
 static ecat_slave_status_t filled(int position, const ec_slavet *list, int count)
 {
     ecat_slave_status_t ss;
-    memset(&ss, 0xA5, sizeof(ss));   /* garbage: fill must set every field */
+    memset(&ss, 0xA5, sizeof(ss));   /* fill must not depend on what the snapshot held */
     ecat_slave_status_fill(&ss, position, "Slave", list, count);
     return ss;
 }
@@ -88,6 +89,8 @@ static double num(const cJSON *obj, const char *key)
 }
 
 static const char *DC_ONLY[] = {"entry_port", "dc_parent", "dc_parent_port", "propagation_delay_ns"};
+/* SOEM computes these only when the DC parent is a slave (ec_dc.c: `if (parent > 0)`) */
+static const char *DC_PARENT_ONLY[] = {"dc_parent_port", "propagation_delay_ns"};
 #define DC_ONLY_COUNT (sizeof(DC_ONLY) / sizeof(DC_ONLY[0]))
 
 /* =====================================================================
@@ -223,6 +226,20 @@ void test_json_DcSlave_ShouldAddTopologyIdentityAndDcFields(void)
         TEST_ASSERT_EQUAL_DOUBLE(1530, num(j, "propagation_delay_ns"));
         cJSON_Delete(j);
     }
+}
+
+void test_json_FirstDcSlave_ShouldLeaveOutItsParentPortAndDelay(void)
+{
+    /* Its DC parent is the master: SOEM measures neither a parent port nor a delay */
+    make_bus();
+    ecat_slave_status_t ss = filled(1, g_bus, BUS_COUNT);
+    cJSON *j = ecat_slave_status_json(&ss, false);
+    TEST_ASSERT_TRUE(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "has_dc")));
+    TEST_ASSERT_EQUAL_DOUBLE(0, num(j, "entry_port"));
+    TEST_ASSERT_EQUAL_DOUBLE(0, num(j, "dc_parent"));
+    for (size_t i = 0; i < sizeof(DC_PARENT_ONLY) / sizeof(DC_PARENT_ONLY[0]); i++)
+        TEST_ASSERT_NULL_MESSAGE(cJSON_GetObjectItemCaseSensitive(j, DC_PARENT_ONLY[i]), DC_PARENT_ONLY[i]);
+    cJSON_Delete(j);
 }
 
 void test_json_SlaveWithoutDc_ShouldLeaveOutWhatSoemDidNotMeasure(void)
