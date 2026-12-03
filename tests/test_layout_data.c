@@ -91,6 +91,9 @@ void setUp(void)
     inst.ecx_context.grouplist[0].Ibytes = 2;
     inst.ecx_context.slavelist[1].outputs = inst.iomap;
     inst.ecx_context.slavelist[1].inputs = inst.iomap + 1;
+    /* What SOEM maps for the slave: exactly the configured PDOs (8 bits out, 16 in). */
+    inst.ecx_context.slavelist[1].Obits = 8;
+    inst.ecx_context.slavelist[1].Ibits = 16;
 
     TEST_ASSERT_EQUAL_INT(0, ecat_data_init(&inst));
 }
@@ -163,6 +166,69 @@ void test_layout_fails_when_slave_missing(void)
 {
     inst.ecx_context.slavecount = 0;
     TEST_ASSERT_EQUAL_INT(-1, ecat_layout_build(&inst, &logger));
+}
+
+/* The layout walks the configured PDOs from the slave's start bit: a configuration whose size
+ * is not what the device maps would put entries on other bits, silently. Each refusal is checked
+ * by its log line, so another reason for -1 cannot pass these tests. */
+static int size_errors_since(uint64_t first, const char *direction)
+{
+    edog_log_entry_t entries[16];
+    int n = edog_log_query(first, EDOG_LOG_ERROR, entries, 16);
+    int found = 0;
+    for (int i = 0; i < n; i++) {
+        if (strstr(entries[i].message, "differ in size") && strstr(entries[i].message, direction))
+            found++;
+    }
+    return found;
+}
+
+static void assert_refused_by_size(const char *direction)
+{
+    uint64_t first = edog_log_next_id();
+    TEST_ASSERT_EQUAL_INT(-1, ecat_layout_build(&inst, &logger));
+    TEST_ASSERT_EQUAL_INT(1, size_errors_since(first, direction));
+}
+void test_layout_fails_when_configured_inputs_are_shorter_than_mapped(void)
+{
+    inst.ecx_context.slavelist[1].Ibits = 24;
+    assert_refused_by_size("input bits");
+}
+
+void test_layout_fails_when_configured_inputs_are_longer_than_mapped(void)
+{
+    inst.ecx_context.slavelist[1].Ibits = 8;
+    assert_refused_by_size("input bits");
+}
+
+void test_layout_fails_when_configured_outputs_differ_from_mapped(void)
+{
+    inst.ecx_context.slavelist[1].Obits = 16;
+    assert_refused_by_size("output bits");
+}
+
+void test_layout_fails_when_configured_pdos_have_nothing_mapped(void)
+{
+    inst.ecx_context.slavelist[1].Ibits = 0;
+    inst.ecx_context.slavelist[1].inputs = NULL;
+    assert_refused_by_size("input bits");
+}
+
+/* Padding counts: the RxPDO is 1 bit + 7 bits of padding, the 8 bits the device maps. */
+void test_layout_counts_padding_in_the_configured_size(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(7, inst.config.slaves[0].rx_pdos[0].entries[1].bit_length);
+    TEST_ASSERT_EQUAL_INT(0, ecat_layout_build(&inst, &logger));
+}
+
+/* A direction without configured PDOs publishes nothing, so whatever the device maps there is
+ * not compared (a slave kept on the bus only for its identity, or read through other entries). */
+void test_layout_does_not_check_a_direction_without_configured_pdos(void)
+{
+    inst.config.slaves[0].tx_pdo_count = 0;
+    inst.ecx_context.slavelist[1].Ibits = 48;
+    TEST_ASSERT_EQUAL_INT(0, ecat_layout_build(&inst, &logger));
+    TEST_ASSERT_EQUAL_INT(1, inst.layout.entry_count);
 }
 
 /* --- data session ------------------------------------------------------------------------ */

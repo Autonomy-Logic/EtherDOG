@@ -60,6 +60,14 @@ A PDO:
 - `fixed` (default `false`): the mapping is fixed in the device. On a slave that is not a
   modular coupler, EtherDOG reads the mapping object in PRE-OP before mapping and aborts the
   start when the device maps different entries. A mapping it cannot read is logged and skipped.
+- The PDOs of each direction must be the slave's assignment, in its order. EtherDOG places every
+  entry by walking the configured PDOs from the slave's first bit, so after mapping it aborts the
+  start when their total size, padding included, differs from the bits SOEM mapped for the slave
+  in that direction (`Ibits`/`Obits`). Only the total is compared: a different assignment of the
+  same size is not detected. EtherDOG does not write the PDO assignment (`0x1C12`/`0x1C13`): a
+  device whose assignment is not the configured one needs it in `sdo_configurations`. A direction
+  with no PDOs publishes nothing and is not compared. A configuration that leaves out the last
+  PDOs of a direction, which used to start, is now refused.
 
 - An entry with index `0x0000` (or data type `PAD`) is padding. It takes up bits but is not published.
 - Data types: `BOOL`, `INT8`/`SINT`, `UINT8`/`USINT`, `INT16`/`INT`, `UINT16`/`UINT`, `INT32`/`DINT`, `UINT32`/`UDINT`, `INT64`/`LINT`, `UINT64`/`ULINT`, `REAL`/`REAL32`/`FLOAT`, `LREAL`/`REAL64`/`DOUBLE`, `PAD`.
