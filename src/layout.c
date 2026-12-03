@@ -97,6 +97,41 @@ static int add_direction(ecat_master_instance_t *inst, const ecat_slave_t *cfg,
     return 0;
 }
 
+/* The layout walks a slave's configured PDOs from its own start bit, so in each direction their
+ * total size must be the size SOEM mapped for the slave. A configuration shorter or longer than
+ * the slave's assignment (one left by another master, or the factory one) would put entries on
+ * other bits with no error at run time. Only the total is compared: a different assignment of
+ * the same size is not detected. A direction without configured PDOs publishes nothing and is not
+ * compared. Padding counts: it occupies the image. SOEM's figure comes from the slave's PDO
+ * assignment over CoE (or SoE), from its SII when that cannot be read, or from an identical slave
+ * before it, so the message does not say which side is wrong. */
+static int check_direction_size(const ecat_master_instance_t *inst, const ecat_slave_t *cfg,
+                                const ec_slavet *soem, bool is_output, edog_logger_t *logger)
+{
+    const ecat_pdo_t *pdos = is_output ? cfg->rx_pdos : cfg->tx_pdos;
+    int pdo_count = is_output ? cfg->rx_pdo_count : cfg->tx_pdo_count;
+    if (pdo_count == 0)
+        return 0;
+
+    uint32_t configured = 0;
+    for (int p = 0; p < pdo_count; p++) {
+        for (int e = 0; e < pdos[p].entry_count; e++)
+            configured += pdos[p].entries[e].bit_length;
+    }
+    uint32_t mapped = is_output ? soem->Obits : soem->Ibits;
+    if (configured != mapped) {
+        edog_log_error(logger,
+                       "Master '%s': slave %d (%s): SOEM mapped %u %s bits for it and its configured "
+                       "%s PDOs have %u (the configured PDOs and the slave's assignment differ in "
+                       "size)",
+                       inst->name, cfg->position, cfg->name, (unsigned)mapped,
+                       is_output ? "output" : "input", is_output ? "Rx" : "Tx",
+                       (unsigned)configured);
+        return -1;
+    }
+    return 0;
+}
+
 /* Upper bound on the layout: sum of PDO entries (padding included) across both directions
  * for every configured slave. Padding entries don't produce layout rows but the headroom
  * is cheap and keeps the allocation deterministic from the config alone. */
@@ -153,6 +188,9 @@ int ecat_layout_build(ecat_master_instance_t *inst, edog_logger_t *logger)
                            cfg->position, cfg->name);
             return -1;
         }
+        if (check_direction_size(inst, cfg, soem, true, logger) != 0 ||
+            check_direction_size(inst, cfg, soem, false, logger) != 0)
+            return -1;
         if (add_direction(inst, cfg, soem, true, logger) != 0 ||
             add_direction(inst, cfg, soem, false, logger) != 0)
             return -1;
