@@ -720,7 +720,13 @@ int ecat_master_configure(ecat_master_instance_t *inst, edog_logger_t *logger)
     if (size_iomap_from_slaves(inst, logger) != 0)
         return -1;
 
+    /* Map without SOEM's automatic SAFE-OP request: ecx_config_map_group asks every slave for
+     * SAFE-OP while mapping unless manualstatechange is set, i.e. before the distributed clocks
+     * are configured below. A slave that checks its DC setup on PRE-OP->SAFE-OP (Beckhoff AX8000)
+     * then rejects it with AL 0x0030 and does not recover. SAFE-OP is requested after the DC. */
+    inst->ecx_context.manualstatechange = 1;
     int io_size = ecx_config_map_group(&inst->ecx_context, inst->iomap, 0);
+    inst->ecx_context.manualstatechange = 0;
     if (io_size <= 0) {
         edog_log_error(logger,
             "ecx_config_map_group returned %d -- process data mapping failed "
@@ -774,6 +780,13 @@ int ecat_master_configure(ecat_master_instance_t *inst, edog_logger_t *logger)
 
     /* Step 6: Configure Distributed Clocks per slave */
     ecat_master_configure_dc(inst, logger);
+
+    /* Step 7: request SAFE-OP now that the DC is set (mapping no longer does it, see above) */
+    inst->ecx_context.slavelist[0].state = EC_STATE_SAFE_OP;
+    if (ecx_writestate(&inst->ecx_context, 0) <= 0) {
+        edog_log_error(logger, "Master '%s': SAFE-OP request got no answer (wkc <= 0)", inst->name);
+        return -1;
+    }
 
     return 0;
 }
