@@ -576,10 +576,10 @@ static int start_single_master(ecat_master_instance_t *inst)
         return -1;
     }
 
-    /* Map process data and configure DC */
+    /* Map process data, configure DC and request SAFE-OP */
     if (ecat_master_configure(inst, &g_logger) != 0) {
         edog_log_error(&g_logger,
-            "Master '%s': Process data mapping failed", inst->name);
+            "Master '%s': Process data mapping, DC or SAFE-OP request failed", inst->name);
         ecat_master_close(inst, &g_logger);
         atomic_store(&inst->bus_state, ECAT_STATE_ERROR);
         return -1;

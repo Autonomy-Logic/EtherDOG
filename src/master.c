@@ -714,13 +714,19 @@ int ecat_master_configure(ecat_master_instance_t *inst, edog_logger_t *logger)
         return -1;
     }
 
-    /* Step 4: map process data. A size of 0 means SOEM could not lay out the PDOs. */
+    /* Step 5: map process data. A size of 0 means SOEM could not lay out the PDOs. */
     edog_log_info(logger, "Mapping process data...");
 
     if (size_iomap_from_slaves(inst, logger) != 0)
         return -1;
 
+    /* Map without SOEM's automatic SAFE-OP request: ecx_config_map_group asks every slave for
+     * SAFE-OP while mapping unless manualstatechange is set, i.e. before the distributed clocks
+     * are configured below. A slave that checks its DC setup on PRE-OP->SAFE-OP (Beckhoff AX8000)
+     * then rejects it with AL 0x0030 and does not recover. SAFE-OP is requested after the DC. */
+    inst->ecx_context.manualstatechange = 1;
     int io_size = ecx_config_map_group(&inst->ecx_context, inst->iomap, 0);
+    inst->ecx_context.manualstatechange = 0;
     if (io_size <= 0) {
         edog_log_error(logger,
             "ecx_config_map_group returned %d -- process data mapping failed "
@@ -753,7 +759,7 @@ int ecat_master_configure(ecat_master_instance_t *inst, edog_logger_t *logger)
     edog_log_info(logger, "IO map: %d output bytes, %d input bytes, %d segments",
                        grp->Obytes, grp->Ibytes, grp->nsegments);
 
-    /* Step 5: Configure watchdogs per slave.  Reuses slave->strict_sdo --
+    /* Step 6: Configure watchdogs per slave.  Reuses slave->strict_sdo --
      * a slave that wants strict SDO writes also wants strict SM watchdog
      * writes; both are critical configuration the operator pinned in JSON. */
     edog_log_info(logger, "Configuring per-slave watchdogs...");
@@ -772,8 +778,22 @@ int ecat_master_configure(ecat_master_instance_t *inst, edog_logger_t *logger)
         }
     }
 
-    /* Step 6: Configure Distributed Clocks per slave */
+    /* Step 7: Configure Distributed Clocks per slave */
     ecat_master_configure_dc(inst, logger);
+
+    /* Step 8: request SAFE-OP now that the DC is set (mapping no longer does it, see above). A
+     * broadcast write: its wkc is the number of slaves that took it. A slave that missed it is
+     * reported per slave by the SAFE-OP check in ecat_master_transition_to_op. */
+    inst->ecx_context.slavelist[0].state = EC_STATE_SAFE_OP;
+    int wkc = ecx_writestate(&inst->ecx_context, 0);
+    if (wkc <= 0) {
+        edog_log_error(logger, "Master '%s': SAFE-OP request got no answer (wkc <= 0)", inst->name);
+        return -1;
+    }
+    if (wkc < inst->ecx_context.slavecount) {
+        edog_log_warn(logger, "Master '%s': SAFE-OP request reached %d of %d slaves", inst->name,
+                      wkc, inst->ecx_context.slavecount);
+    }
 
     return 0;
 }
@@ -803,7 +823,7 @@ int ecat_master_transition_to_op(ecat_master_instance_t *inst, edog_logger_t *lo
     if (max_safeop_timeout_us == 0)
         max_safeop_timeout_us = EC_TIMEOUTSTATE * 4;
 
-    /* Step 6: Wait for SAFE_OP after config */
+    /* Step 9: Wait for SAFE_OP after config */
     edog_log_info(logger, "Waiting for SAFE_OP state...");
     edog_log_debug(logger, "Using SAFE-OP->OP timeout: %d us", max_safeop_timeout_us);
 
@@ -831,7 +851,7 @@ int ecat_master_transition_to_op(ecat_master_instance_t *inst, edog_logger_t *lo
 
     edog_log_info(logger, "All slaves in SAFE_OP state");
 
-    /* Step 7: Send initial process data and request OPERATIONAL */
+    /* Step 10: Send initial process data and request OPERATIONAL */
     edog_log_info(logger, "Requesting OPERATIONAL state...");
 
     /* Send one round of process data to make slave outputs happy */
